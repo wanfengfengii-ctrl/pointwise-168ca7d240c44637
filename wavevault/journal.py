@@ -1,40 +1,25 @@
-import os
-import threading
-
 from . import record
 from .errors import FormatError
 from .layout import JOURNAL
 
 
-class Journal:
-    def __init__(self, disk, events):
-        self.disk = disk
-        self.events = events
-        self._guard = threading.Lock()
-        self._pending = 0
-        with disk.open(JOURNAL, os.O_CREAT | os.O_RDWR) as descriptor:
-            self._end = disk.size(descriptor)
-        disk.sync_directory()
+class LegacyJournal:
+    """Read-only access to V1 directories that still use ``journal.bin``.
 
-    def append(self, serial, body, tag):
-        frame = record.encode(serial, body)
-        middle = record.HEADER.size + len(body) // 2
-        with self._guard:
-            offset = self._end
-            self._end += len(frame)
-            self._pending += 1
-        try:
-            with self.disk.open(JOURNAL, os.O_RDWR) as descriptor:
-                self.disk.write(descriptor, frame[:middle], offset)
-                self.disk.sync(descriptor)
-                self.events.emit('batch-partial', tag)
-                self.disk.write(descriptor, frame[middle:], offset + middle)
-                self.disk.sync(descriptor)
-        finally:
-            with self._guard:
-                self._pending -= 1
+    New batches are persisted as per-commit segments; this class only replays
+    intact legacy frames during recovery. A torn terminal frame (or any frame
+    that fails validation) terminates the scan, exactly as V1 recovery did.
+    """
+
+    def __init__(self, disk):
+        self.disk = disk
+
+    def exists(self):
+        return self.disk.exists(JOURNAL)
 
     def scan(self):
+        if not self.exists():
+            return [], 0
         records = []
         offset = 0
         with self.disk.open(JOURNAL) as descriptor:
@@ -48,22 +33,7 @@ class Journal:
                 offset = next_offset
         return records, offset
 
-    def repair_tail(self, good_end):
-        with self._guard:
-            if self._pending:
-                raise RuntimeError('cannot repair an active journal')
-            with self.disk.open(JOURNAL, os.O_RDWR) as descriptor:
-                if self.disk.size(descriptor) != good_end:
-                    self.disk.truncate(descriptor, good_end)
-                    self.disk.sync(descriptor)
-            self._end = good_end
-
-    def reset_if_idle(self):
-        with self._guard:
-            if self._pending:
-                return False
-            with self.disk.open(JOURNAL, os.O_RDWR) as descriptor:
-                self.disk.truncate(descriptor, 0)
-                self.disk.sync(descriptor)
-            self._end = 0
-            return True
+    def remove(self):
+        if self.exists():
+            self.disk.unlink(JOURNAL)
+            self.disk.sync_directory()

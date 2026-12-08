@@ -4,10 +4,15 @@ from .errors import ClosedView
 
 
 class Snapshot:
-    def __init__(self, state, bounds, position):
-        self._state = state
-        self._bounds = bounds
-        self._position = position
+    """A reading frozen at the moment it was opened.
+
+    The rows are materialized by :class:`~wavevault.state.VersionState` while
+    holding the commit lock, so ``rows()`` always returns the original bytes
+    that were visible when the snapshot was opened, sorted by key.
+    """
+
+    def __init__(self, rows):
+        self._rows = rows
         self._closed = False
         self._lock = threading.Lock()
 
@@ -15,13 +20,11 @@ class Snapshot:
         with self._lock:
             if self._closed:
                 raise ClosedView('reading was released')
-            return self._state.read_at(self._position, self._bounds)
+            return list(self._rows)
 
     def close(self):
         with self._lock:
-            if not self._closed:
-                self._closed = True
-                self._state.release_view()
+            self._closed = True
 
     def __enter__(self):
         return self

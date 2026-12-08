@@ -2,9 +2,10 @@ from .checkpoint import CheckpointStore
 from .compactor import Compactor
 from .disk import Disk
 from .hooks import StorageEvents
-from .journal import Journal
+from .journal import LegacyJournal
 from .keys import KeyRange, key_bytes
 from .recovery import restore
+from .segment import SegmentLog
 from .writer import BatchWriter
 
 
@@ -12,11 +13,15 @@ class Vault:
     def __init__(self, path, hook=None):
         self._disk = Disk(path)
         events = StorageEvents(hook)
+        self._events = events
         self._checkpoint = CheckpointStore(self._disk, events)
-        self._journal = Journal(self._disk, events)
-        self._state = restore(self._checkpoint, self._journal)
-        self._writer = BatchWriter(self._state, self._journal)
-        self._compactor = Compactor(self._state, self._checkpoint, self._journal)
+        self._legacy_journal = LegacyJournal(self._disk)
+        self._segments = SegmentLog(self._disk)
+        self._state = restore(
+            self._checkpoint, self._legacy_journal, self._segments)
+        self._writer = BatchWriter(self._state, self._segments, events)
+        self._compactor = Compactor(
+            self._state, self._checkpoint, self._segments, self._legacy_journal)
         self._closed = False
 
     def _check_open(self):

@@ -1,7 +1,7 @@
 import os
 
 from . import manifest, table
-from .layout import CURRENT_TEMP, is_table_artifact, run_name, run_temp
+from .layout import CURRENT_TEMP, is_table_artifact, is_segment_temp, run_name, run_temp
 
 
 class CheckpointStore:
@@ -17,10 +17,9 @@ class CheckpointStore:
 
     def cleanup(self):
         for name in self.disk.names():
-            if name == CURRENT_TEMP:
-                self.disk.unlink(name)
-            elif is_table_artifact(name) and name != self.current.table:
-                self.disk.unlink(name)
+            if name == CURRENT_TEMP or is_table_artifact(name) or is_segment_temp(name):
+                if name != self.current.table:
+                    self.disk.unlink(name)
         self.disk.sync_directory()
 
     def prepare(self, rows):
